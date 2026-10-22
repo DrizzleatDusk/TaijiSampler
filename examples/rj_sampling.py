@@ -64,16 +64,29 @@ class ToyLikelihood:
 toylikelihood = ToyLikelihood()
 
 # ============== Move ================
+def trans_lifdim(params, params_added):
+    new_params = np.hstack([params, params_added])
+    new_params_added = np.array([], dtype=np.float64)
+    return new_params, new_params_added
+
+def trans_reddim(params, params_added):
+    new_params = params[:1]
+    new_params_added = params[1:]
+    return new_params, new_params_added
+
 within_move = {
     "degree0": ts.move.GaussianMHMove(np.array([.05])**2),
     "degree1": ts.move.GaussianMHMove(np.array([.05, .01])**2)
 }
-rjmove0 = ts.move.RJMove(["degree1"], 
-                         add_params=[ts.prior.Prior(a1=ts.prior.Uniform(-.2, .2))], 
-                        )
-rjmove1 = ts.move.RJMove(["degree0"])
-between_move = {"degree0": rjmove0, "degree1": rjmove1}
-move = ts.move.ModelMove(within_move, between_move)
+rjmove = ts.move.RJMove(
+    ["degree0", "degree1"],
+    [["degree1"], ["degree0"]],
+    [[1.], [1.]],
+    [[ts.prior.Prior(a1=ts.prior.Uniform(-.2, .2))], [ts.prior.Prior({})]],
+    [[trans_lifdim], [trans_reddim]],
+    [[0.], [0.]])
+
+move = ts.move.ModelMove(within_move, rjmove)
 
 temp = ts.temp.Temperature(ntemp, comm=comm)
 

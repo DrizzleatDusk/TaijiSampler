@@ -1,5 +1,6 @@
 import numpy as np
 from mpi4py import MPI
+from .prior import Prior
 from .state import State
 from . import random
 
@@ -52,10 +53,8 @@ class MHMove(Move):
         factor : float
         """
         log_accept_ratio = new_log_posterior - log_posterior + factor
-        r = np.log(random.rng.uniform(0., 1.))
-        if r < log_accept_ratio:
-            return True
-        return False
+        r = np.log1p(-random.rng.uniform(0., 1.))
+        return bool(r < log_accept_ratio)
     
     def propose(self, state, log_posterior, sampler):
         """Propose a state.
@@ -143,7 +142,7 @@ class GaussianMHMove(Move):
         new_log_posterior = new_state.log_prior + calc_temp_log_likelihood(new_state.log_likelihood)
 
         log_accept_ratio = new_log_posterior - log_posterior
-        r = np.log(random.rng.uniform(0., 1.))
+        r = np.log1p(-random.rng.uniform(0., 1.))
         if r < log_accept_ratio:
             return new_state, new_log_posterior, True
         return state, log_posterior, False
@@ -200,7 +199,7 @@ class StretchMove(Move):
         calc_log_likelihood = sampler.likelihood.calc_log_likelihood
         calc_temp_log_likelihood = sampler.temp.calc_temp_log_likelihood
         z = self._gen_rand()
-        r = np.log(random.rng.uniform(0., 1.))
+        r = np.log1p(-random.rng.uniform(0., 1.))
 
         if not is_red:
             self.params_buf[:] = state.params
@@ -259,62 +258,122 @@ class RJMove(Move):
     
     Parameters
     ----------
-    trans_model : list of str
-        List of model can be jumped to.
-    trans_prob : list of float
-    add_params : list of Prior
+    models : list of str
+    trans_models : list
+        Each item is a list of str.
+    trans_probs : list
+        Each item is a list of float.
+    add_params : list
         Random number generator of previous state.
-    trans_fun : list of callable
-    log_jacob : list of float or callable
+    trans_fun : list
+    log_jacob : list
     """
-    def __init__(self, trans_model, trans_prob=None, 
-                 add_params=None,
-                 trans_fun=None, log_jacob=None):
-        self.trans_model = trans_model
-        self.ntrans_model = len(self.trans_model)
-        self.model_int = dict(enumerate(self.trans_model)) | \
-                              dict(map(reversed, enumerate(self.trans_model)))
+    def __init__(self, models, trans_models, trans_probs,
+                 add_params,
+                 trans_funs, log_jacobs):
+        self.trans_modelprobs = {}
+        self.trans_dict = {}
 
-        if trans_prob is None:
-            trans_prob = [1./self.ntrans_model] * self.ntrans_model
-        self.trans_prob = np.atleast_1d(trans_prob)
-        self.trans_logprob = np.log(self.trans_prob)
-        if trans_fun is None:
-            trans_fun = [None] * self.ntrans_model
-        self.trans_fun = trans_fun
-        if add_params is None:
-            add_params = [None] * self.ntrans_model
-        self.add_params = add_params
-        if log_jacob is None:
-            log_jacob = [0.] * self.ntrans_model
-        self.log_jacob = log_jacob
+        for model, trans_model, trans_prob, add_param, trans_fun, log_jacob in zip(
+            models, trans_models, trans_probs, add_params, trans_funs, log_jacobs):
+            self.trans_modelprobs[model] = (trans_model, trans_prob)
+            self.trans_dict[model] = {}
+            for trans_model_, trans_prob_, add_param_, trans_fun_, log_jacob_ in zip(
+                trans_model, trans_prob, add_param, trans_fun, log_jacob):
+                trans_logprob = np.log(trans_prob_)
+                self.trans_dict[model][trans_model_] = trans_logprob, add_param_, trans_fun_, log_jacob_
 
-    def calc_factor(self, new_model, params_added):
-        new_model_int = self.model_int[new_model]
-        logprob = self.trans_logprob[new_model_int] 
-        if (add_params := self.add_params[new_model_int]) is not None:
-            logprob += add_params.calc_logprob(params_added)
-        return logprob
+    def propose(self, state, log_posterior, sampler):
+        calc_log_prior = sampler.prior.calc_logprob
+        calc_log_likelihood = sampler.likelihood.calc_log_likelihood
+        calc_temp_log_likelihood = sampler.temp.calc_temp_log_likelihood
 
-    def draw_proposal(self, state, calc_log_prior, calc_log_likelihood):
-        """
-        BUG: new_state contains auxilary dimensions when reduce dimension move.
-        """
-        new_model_int = random.rng.choice(self.ntrans_model, p=self.trans_prob)
-        if (add_params := self.add_params[new_model_int]) is not None: 
-            params_added = add_params.draw_sample()
-            params = np.hstack([state.params, params_added])
-        else:
-            params_added = np.array([], dtype=np.float64)
-            params = state.params
-        if (trans_fun := self.trans_fun[new_model_int]) is not None:
-            new_params = trans_fun(params)
+        model = state.model
+        params = state.params
+        trans_model, trans_prob = self.trans_modelprobs[model]
+        new_model = random.rng.choice(trans_model, p=trans_prob)
+
+        trans_logprob, add_params, trans_fun, log_jacob = \
+        self.trans_dict[model][new_model]
+
+        params_added = add_params.draw_sample()
+        if trans_fun is not None:
+            new_params, new_params_added = trans_fun(params, params_added)
         else:
             new_params = params
-        new_state = State(new_params, model=self.model_int[new_model_int])
+            new_params_added = np.array([], dtype=np.float64) 
+
+        if callable(log_jacob):
+            log_jacob = log_jacob(params, params_added)
+
+        new_state = State(new_params, model=new_model)
         new_state.log_prior = calc_log_prior(new_state)
         new_state.log_likelihood = calc_log_likelihood(new_state)
-        return new_state, params_added
+        new_log_posterior = new_state.log_prior + calc_temp_log_likelihood(new_state.log_likelihood)
+
+        factor_fwd = trans_logprob + add_params.calc_logprob(params_added)
+        trans_logprob, add_params, _, _ = \
+        self.trans_dict[new_model][model] 
+        factor_bkd = trans_logprob + add_params.calc_logprob(new_params_added)
+        factor = log_jacob + factor_bkd - factor_fwd
+
+        if MHMove.accept_proposal(log_posterior, new_log_posterior, factor):
+            return new_state, new_log_posterior, True
+        return state, log_posterior, False
+
+class NestedRJMove(RJMove):
+    """
+    Parameters :
+    add_params : Prior
+    """
+    def __init__(self, model, ndim, min_nmodel, max_nmodel, add_params):
+        self.ndim = ndim
+        if min_nmodel >= max_nmodel:
+            raise ValueError("These should be multuple models considered for RJMove.")
+        models = [f"{model}_{nmodel}" for nmodel in range(min_nmodel, max_nmodel+1)]
+        trans_prob = [.5, .5]
+        empty_prior = Prior({})
+        log_jacob = [0., 0.]
+        trans_models = list()
+        trans_probs = list()
+        add_paramss = list()
+        trans_funs = list()
+        log_jacobs = list()
+
+        trans_models.append([models[1]])
+        trans_probs.append([1.])
+        add_paramss.append([add_params])
+        trans_funs.append([self.trans_birth])
+        log_jacobs.append([0.])
+
+        for i in range(1, len(models)-1):
+            trans_models.append([models[i-1], models[i+1]])
+            trans_probs.append(trans_prob)
+            add_paramss.append([empty_prior, add_params])
+            trans_funs.append([self.trans_death, self.trans_birth])
+            log_jacobs.append(log_jacob)
+
+        trans_models.append([models[-2]])
+        trans_probs.append([1.])
+        add_paramss.append([empty_prior])
+        trans_funs.append([self.trans_death])
+        log_jacobs.append([0.])
+
+        super().__init__(models, trans_models, trans_probs, add_paramss, 
+                         trans_funs, log_jacobs)
+        
+    def trans_birth(self, params, params_added):
+        new_params = np.hstack([params, params_added])
+        new_params_added = np.array([], dtype=np.float64)
+        return new_params, new_params_added
+
+    def trans_death(self, params, params_added):
+        new_params = params[:-self.ndim]
+        new_params_added = params[-self.ndim:]
+        return new_params, new_params_added
+
+
+    
 
 class ModelMove:
     """Move supporting multiple models.
@@ -356,40 +415,10 @@ class ModelMove:
         return self.within_move[state.model].propose(state, 
                                                     log_posterior,
                                                     sampler)
+
+    def propose_between(self, state, log_posterior, sampler):
+        return self.between_move.propose(state, log_posterior, sampler) 
     
-    def propose_between(self, state,
-                log_posterior, 
-                sampler):
-        """Propose a state.
-        """
-        calc_log_prior = sampler.prior.calc_logprob
-        calc_log_likelihood = sampler.likelihood.calc_log_likelihood
-        calc_temp_log_likelihood = sampler.temp.calc_temp_log_likelihood
-
-        model = state.model
-        move_fwd = self.between_move[model]
-        new_state, params_added = move_fwd.draw_proposal(state, calc_log_prior, calc_log_likelihood)
-        new_model = new_state.model
-        move_bkd = self.between_move[new_model]
-        log_jacob = move_fwd.log_jacob[move_fwd.model_int[new_model]]
-        if callable(log_jacob):
-            log_jacob = log_jacob(np.hstack([state.params, params_added]), 
-                                  new_state.params)
-        if (add_params_bkd := move_bkd.add_params[move_bkd.model_int[model]]) is not None:
-            idx = -add_params_bkd.ndim 
-            new_params_added = new_state.params[idx:]
-            new_state.params = new_state.params[:idx]
-        else:
-            new_params_added = np.array([], dtype=np.float64)
-
-        new_log_posterior = new_state.log_prior + calc_temp_log_likelihood(new_state.log_likelihood)
-        factor = log_jacob + (move_bkd.calc_factor(model, new_params_added) -
-                             move_fwd.calc_factor(new_model, params_added))
-
-        if MHMove.accept_proposal(log_posterior, new_log_posterior, factor):
-            return new_state, new_log_posterior, True
-        return state, log_posterior, False
-
     def propose(self, state,
                 log_posterior,
                 sampler): 

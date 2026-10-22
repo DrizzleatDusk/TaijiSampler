@@ -62,12 +62,12 @@ class Result:
 
     def log_likelihood(self):
         with h5py.File(self.filename, "r") as f:
-            ans = f["log_likelihood"]
+            ans = f["log_likelihood"][()]
         return ans
     
     def log_prior(self):
         with h5py.File(self.filename, "r") as f:
-            ans = f["log_prior"]
+            ans = f["log_prior"][()]
         return ans
 
     def samples_model(self, iwalker=None, itemp=0):

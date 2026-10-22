@@ -58,7 +58,7 @@ class Uniform(ProbDist):
         ----------
         val : np.ndarray
         """
-        return ((val >= self.minimum) & (val <= self.maximum)) / (self.maximum - self.minimum)
+        return ((val >= self.minimum) & (val < self.maximum)) / (self.maximum - self.minimum)
 
     def calc_logprob(self, val):
         """Calculate log prior probability.
@@ -211,8 +211,14 @@ class Prior(UserDict):
         ----------
         size : int or tuple of int
         """
-        sample = np.stack([prior._rescale(random.rng.uniform(0, 1, size))
-                           for prior in self.values()])
+        if self:
+            sample = np.stack([prior.draw_sample(size=size)
+                            for prior in self.values()])
+        else:
+            if size is None: shape = (0,)
+            elif np.isscalar(size): shape = (0, size)
+            else: shape = (0, *size)
+            sample = np.empty(shape, dtype=np.float64)
         return sample
     
     @property

@@ -72,7 +72,6 @@ class Sampler:
         if thin < 1:
             raise ValueError("thin must be greater than 0.")    
         state = state0
-        log_posterior = state.log_prior + self.temp.calc_temp_log_likelihood(state.log_likelihood)
 
         step_iter = range(nstep)
         if self.iproc == 0:
@@ -80,11 +79,11 @@ class Sampler:
 
         for _ in step_iter:
             for _ in range(thin):
+                log_posterior = state.log_prior + self.temp.calc_temp_log_likelihood(state.log_likelihood)
                 state, log_posterior, _ = self.move.propose(state, 
                                                             log_posterior,
                                                             self)
                 self.temp.swap(state.log_likelihood)
-                log_posterior = state.log_prior + self.temp.calc_temp_log_likelihood(state.log_likelihood)
             yield state
         
     def run(self, state0, nstep, nburn, thin):
@@ -129,41 +128,14 @@ class Samplers:
     sampler : Sampler
     order : int
     """
-    def __init__(self, sampler, order, comm):
+    def __init__(self, sampler, comm):
         self.sampler = sampler
-        self.order = order
         self.comm = comm
         self.iproc = comm.Get_rank()
-        orders = comm.gather(order)
-        if self.iproc == 0:
-            orders = sorted(set(orders))
-        self.orders = comm.bcast(orders)
-
-    def after_move(self, state, log_posterior, is_new):
-        pass
 
     def draw_sample(self, state0, nstep, thin):
         """Yield sample."""
-        if thin < 1:
-            raise ValueError("thin must be greater than 0.")
-        state = state0
-        log_posterior = state.log_prior + self.temp.calc_temp_log_likelihood(state.log_likelihood)
-
-        step_iter = range(nstep)
-        if self.iproc == 0:
-            step_iter = progressbar(step_iter)
-
-        for _ in step_iter:
-            for _ in range(thin):
-                for o in self.orders:
-                    self.comm.Barrier()     #TODO: replace with blocked send-recv?
-                    if o == self.order:
-                        state, log_posterior, is_new = self.sampler.move.propose(
-                            state, log_posterior, self.sampler)
-                        self.after_move(state, log_posterior, is_new)
-                        self.sampler.temp.swap(state.log_likelihood)
-                        log_posterior = state.log_prior + self.sampler.temp.calc_temp_log_likelihood(state.log_likelihood)
-            yield state 
+        raise NotImplementedError 
 
     def run(self, state0, nstep, nburn, thin):
         """Run sampler.
@@ -187,7 +159,7 @@ class Samplers:
             pass
         try:
             if not hasattr(self.sampler.result, "file") or not bool(self.sampler.result.file):
-                self.result.open("a")
+                self.sampler.result.open("a")
             for i, state in enumerate(self.draw_sample(state, nstep, thin)):
                 self.sampler.result.save_step(i, self.sampler.temp.iwalker, self.sampler.temp.itemp, state)
         finally:
