@@ -7,5 +7,5 @@ class Likelihood:
     ----------
     state : State
     """
-    def calc_log_likelihood(self, state):
+    def calc_log_likelihood(self, state, auxs=None):
         raise NotImplementedError

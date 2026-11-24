@@ -38,7 +38,7 @@ $$
 p(m, \theta)\,\mathcal{L}(m, \theta)^\beta.
 $$
 
-Only the likelihood is tempered. By default, `Temperature(ntemp)` uses $\beta_i = 3.5^{-i}$; index `0` is the untempered posterior. A custom ladder can be supplied through `betas`, whose length determines `ntemp`.
+Only the likelihood is tempered. By default, `Temperature(comm, nwalker, ntemp)` uses $\beta_i = 3.5^{-i}$; index `0` is the untempered posterior. A custom ladder can be supplied through `betas`, whose length determines `ntemp`.
 
 ```{warning}
 The current default temperature gradient setting is overly simplistic, serving merely as a placeholder to enable the program to run.

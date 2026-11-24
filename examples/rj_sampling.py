@@ -88,7 +88,7 @@ rjmove = ts.move.RJMove(
 
 move = ts.move.ModelMove(within_move, rjmove)
 
-temp = ts.temp.Temperature(ntemp, comm=comm)
+temp = ts.temp.Temperature(comm, nwalker, ntemp)
 
 # ============== RUN ================
 nstep = 1500
@@ -96,6 +96,6 @@ nburn = 500
 thin = 30
 outfile = TMP_DIR / "rj_sampling.h5"
 state0 = priors.draw_sample()
-sampler = ts.sampler.Sampler(priors, toylikelihood, move, nwalker, temp, 
-                             outfile=outfile, comm=comm)
+sampler = ts.sampler.Sampler(priors, toylikelihood, move, temp, 
+                             outfile=outfile)
 sampler.run(state0, nstep, nburn, thin)

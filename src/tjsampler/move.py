@@ -22,15 +22,13 @@ class Move:
 class MHMove(Move):
     """Metropolis-Hastings move.
     """
-    def draw_proposal(self, state, calc_log_prior, calc_log_likelihood):
+    def draw_proposal(self, state):
         """Draw a new state.
         
         Parameters
         ----------
         state : State
             Previous state.
-        calc_log_prior : callable
-        calc_log_likelihood : callable
                 
         Returns
         -------
@@ -41,20 +39,6 @@ class MHMove(Move):
 
         """
         raise NotImplementedError
-    
-    @staticmethod
-    def accept_proposal(log_posterior, new_log_posterior, factor):
-        """Accept new state or not.
-        
-        Parameters
-        ----------
-        log_posterior : float
-        new_log_posterior : float
-        factor : float
-        """
-        log_accept_ratio = new_log_posterior - log_posterior + factor
-        r = np.log1p(-random.rng.uniform(0., 1.))
-        return bool(r < log_accept_ratio)
     
     def propose(self, state, log_posterior, sampler):
         """Propose a state.
@@ -70,18 +54,19 @@ class MHMove(Move):
         -------
         State
         """
-        calc_log_prior = sampler.prior.calc_logprob
-        calc_log_likelihood = sampler.likelihood.calc_log_likelihood
         calc_temp_log_likelihood = sampler.temp.calc_temp_log_likelihood
 
-        new_state, factor = self.draw_proposal(state, calc_log_prior, calc_log_likelihood)
+        new_state, factor = self.draw_proposal(state)
+        sampler.update_state_log_priorlikelihood(new_state)
         new_log_posterior = new_state.log_prior + calc_temp_log_likelihood(new_state.log_likelihood)
 
-        if self.accept_proposal(log_posterior, new_log_posterior, factor):
+        log_accept_ratio = new_log_posterior - log_posterior + factor
+        r = np.log1p(-random.rng.uniform(0., 1.))
+        if r < log_accept_ratio:
             return new_state, new_log_posterior, True
         return state, log_posterior, False
 
-class GaussianMHMove(Move):
+class GaussianMHMove(MHMove):
     """Metropolis-Hastings move with Gaussian proposal.
 
     Parameters
@@ -108,44 +93,13 @@ class GaussianMHMove(Move):
         params = state.params
         new_params = params + self.sigma * random.rng.standard_normal(size=params.shape)
         new_state = State(new_params, model=state.model)
-        return new_state
+        return new_state, 0.
     
     def _nondiag_gaussian_rng(self, state):
         params = state.params
         new_params = random.rng.multivariate_normal(params, self.cov, check_valid="ignore")
         new_state = State(new_params, model=state.model)
-        return new_state
-
-    def propose(self, state, log_posterior, sampler):
-        """Propose a state.
-        
-        Parameters
-        ----------
-        state : State
-            Old state
-        log_posterior : float
-        sampler : Sampler
-
-        Returns
-        -------
-        State
-        """
-        calc_log_prior = sampler.prior.calc_logprob
-        calc_log_likelihood = sampler.likelihood.calc_log_likelihood
-        calc_temp_log_likelihood = sampler.temp.calc_temp_log_likelihood
-
-        new_state = self.draw_proposal(state)
-        new_state.log_prior = calc_log_prior(new_state)
-        # if new_state.log_prior == -np.inf:
-        #     return state, log_posterior 
-        new_state.log_likelihood = calc_log_likelihood(new_state) 
-        new_log_posterior = new_state.log_prior + calc_temp_log_likelihood(new_state.log_likelihood)
-
-        log_accept_ratio = new_log_posterior - log_posterior
-        r = np.log1p(-random.rng.uniform(0., 1.))
-        if r < log_accept_ratio:
-            return new_state, new_log_posterior, True
-        return state, log_posterior, False
+        return new_state, 0.
 
 class StretchMove(Move):
     """Stretch move. https://arxiv.org/pdf/1202.3665
@@ -156,9 +110,9 @@ class StretchMove(Move):
     nwalker : int
     scale : float
         Adjustable scale of random variable.
-    comm : communicator
+    comm : duplicated temerature communicator.
     """
-    def __init__(self, ndim, nwalker, scale=2, comm=MPI.COMM_WORLD):
+    def __init__(self, ndim, nwalker, comm, scale=2):
         if nwalker % 2 == 1:
             raise ValueError("Even number of walkers for parallel move.")
         if nwalker < 2 * ndim:
@@ -183,7 +137,6 @@ class StretchMove(Move):
                 log_posterior,
                 sampler):
         ntemp = sampler.ntemp
-        self.nwalker_half = sampler.nwalker // 2
         is_red = sampler.temp.iwalker < self.nwalker_half
         if self.iproc == 0:
             iw_map = np.empty((self.nwalker, ntemp), dtype=np.int16)
@@ -194,9 +147,7 @@ class StretchMove(Move):
         else:
             iproc_get = None
         iproc_get = self.comm.scatter(iproc_get)
-
-        calc_log_prior = sampler.prior.calc_logprob
-        calc_log_likelihood = sampler.likelihood.calc_log_likelihood
+ 
         calc_temp_log_likelihood = sampler.temp.calc_temp_log_likelihood
         z = self._gen_rand()
         r = np.log1p(-random.rng.uniform(0., 1.))
@@ -211,8 +162,7 @@ class StretchMove(Move):
         if is_red:
             new_params = self.params_buf + z * (state.params - self.params_buf)
             new_state = State(new_params, model=state.model)
-            new_state.log_prior = calc_log_prior(new_state)
-            new_state.log_likelihood = calc_log_likelihood(new_state)
+            sampler.update_state_log_priorlikelihood(new_state)
             new_log_posterior = new_state.log_prior + calc_temp_log_likelihood(new_state.log_likelihood)
 
             log_accept_ratio = new_log_posterior - log_posterior + np.log(z) * (self.ndim - 1.)
@@ -234,8 +184,7 @@ class StretchMove(Move):
         if not is_red:
             new_params = self.params_buf + z * (state.params - self.params_buf)
             new_state = State(new_params, model=state.model)
-            new_state.log_prior = calc_log_prior(new_state)
-            new_state.log_likelihood = calc_log_likelihood(new_state)
+            sampler.update_state_log_priorlikelihood(new_state)
             new_log_posterior = new_state.log_prior + calc_temp_log_likelihood(new_state.log_likelihood)
 
             log_accept_ratio = new_log_posterior - log_posterior + np.log(z) * (self.ndim - 1.)
@@ -253,7 +202,7 @@ class StretchMove(Move):
         # self.comm.Barrier()
         return true_state, true_log_posterior, true_is_new
 
-class RJMove(Move):
+class RJMove(MHMove):
     """Reverse jump move.
     
     Parameters
@@ -283,11 +232,7 @@ class RJMove(Move):
                 trans_logprob = np.log(trans_prob_)
                 self.trans_dict[model][trans_model_] = trans_logprob, add_param_, trans_fun_, log_jacob_
 
-    def propose(self, state, log_posterior, sampler):
-        calc_log_prior = sampler.prior.calc_logprob
-        calc_log_likelihood = sampler.likelihood.calc_log_likelihood
-        calc_temp_log_likelihood = sampler.temp.calc_temp_log_likelihood
-
+    def draw_proposal(self, state):
         model = state.model
         params = state.params
         trans_model, trans_prob = self.trans_modelprobs[model]
@@ -307,19 +252,13 @@ class RJMove(Move):
             log_jacob = log_jacob(params, params_added)
 
         new_state = State(new_params, model=new_model)
-        new_state.log_prior = calc_log_prior(new_state)
-        new_state.log_likelihood = calc_log_likelihood(new_state)
-        new_log_posterior = new_state.log_prior + calc_temp_log_likelihood(new_state.log_likelihood)
-
         factor_fwd = trans_logprob + add_params.calc_logprob(params_added)
         trans_logprob, add_params, _, _ = \
         self.trans_dict[new_model][model] 
         factor_bkd = trans_logprob + add_params.calc_logprob(new_params_added)
         factor = log_jacob + factor_bkd - factor_fwd
 
-        if MHMove.accept_proposal(log_posterior, new_log_posterior, factor):
-            return new_state, new_log_posterior, True
-        return state, log_posterior, False
+        return new_state, factor
 
 class NestedRJMove(RJMove):
     """
@@ -372,9 +311,6 @@ class NestedRJMove(RJMove):
         new_params_added = params[-self.ndim:]
         return new_params, new_params_added
 
-
-    
-
 class ModelMove:
     """Move supporting multiple models.
     
@@ -388,13 +324,6 @@ class ModelMove:
     def __init__(self, within_move, between_move=None):
         self.within_move = within_move
         self.between_move = between_move
-    
-    # def set_comm(self, nwalker, comm):
-    #     for move in self.within_move.values():
-    #         move.set_comm(nwalker, comm)
-    #     if self.between_move is not None:
-    #         for move in self.between_move.values():
-    #             move.set_comm(nwalker, comm)
 
     def propose_within(self, state,
                 log_posterior,
@@ -427,6 +356,7 @@ class ModelMove:
         if self.between_move is not None:
             state, log_posterior, is_new = self.propose_between(state, log_posterior, sampler)
         return state, log_posterior, is_new     #TODO: choose between within and between move?
+        #BUG: is_new of between-move overlaps within-move
         # if self.between_move is None:
         #     return self.propose_within(state, log_posterior, 
         #                               calc_log_prior, calc_log_likelihood,

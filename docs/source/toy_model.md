@@ -16,15 +16,14 @@ $$
 :end-at: cov_inv =
 ```
 
-Both parameters have independent uniform priors on $[-3,3)$. Consequently, the posterior is proportional to this Gaussian **inside the prior bounds** and zero outside them. It is a truncated Gaussian, so its covariance need not equal $\Sigma$ exactly, even with arbitrarily many samples.
-
+Both parameters have independent uniform priors on $[-3,3)$. Consequently, the posterior is proportional to this Gaussian **inside the prior bounds** and zero outside them. It is a truncated Gaussian. 
 ```{literalinclude} ../../examples/toy_model.py
 :language: python
 :start-at: priors =
 :end-at: toylikelihood =
 ```
 
-The likelihood object must provide `calc_log_likelihood(state)` and return a scalar log likelihood. In this example, `state.params` contains `x` and `y` in the insertion order of the prior dictionary. The sampler evaluates the prior separately; do not add it again in the likelihood.
+The likelihood object must provide `calc_log_likelihood(state)` and return a scalar log likelihood. In this example, `state.params` contains `x` and `y` in the insertion order of the prior dictionary. The sampler evaluates the prior separately.
 
 ## MPI and random numbers
 
@@ -46,7 +45,7 @@ Four walkers at two temperatures require eight processes. The example seeds the 
 
 `StretchMove` uses other walkers at the same temperature to propose updates. Its current constructor requires an even number of walkers and at least twice as many walkers as parameter dimensions. Here, four walkers satisfy both conditions for two dimensions.
 
-The example passes a duplicate of the sampler communicator to the move, giving its MPI communication a separate context. Keep the same participating processes and rank order. `Sampler` attaches its communicator to `Temperature` if none was supplied.
+The example passes a duplicate of the sampler communicator to the move, giving its MPI communication a separate context. Keep the same participating processes and rank order.
 
 ## Running and saving samples
 
@@ -103,10 +102,14 @@ The HDF5 layout is:
 
 | Dataset | Shape | Contents |
 | --- | --- | --- |
+| `betas` | `(ntemp,)` | Inverse temperature ladder |
+| `iwt` | `(nstep, nproc, 2)` | Current `[iwalker, itemp]` labels for each MPI rank |
 | `samples/model` | `(nstep, nwalker, ntemp)` | Integer model identifiers |
 | `samples/params` | `(nstep, nwalker, ntemp, maxndim)` | Parameter values |
 | `log_likelihood` | `(nstep, nwalker, ntemp)` | Untempered log likelihoods |
 | `log_prior` | `(nstep, nwalker, ntemp)` | Log priors, including model probabilities |
+
+Root attributes `nwalker` and `ntemp` record the ensemble size. `iwt` tracks process labels after the final swap of each saved interval; it is not an additional sample array.
 
 Dataset attributes record model names, dimensions, and parameter names. The single-model case uses the internal model name `"_"`.
 

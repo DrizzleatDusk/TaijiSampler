@@ -189,7 +189,7 @@ class Prior(UserDict):
         ----------
         val : np.ndarray
         """
-        prob = np.prod([prior.calc_prob(val_) for prior, val_ in zip(self.values(), val)], 
+        prob = np.prod([prior.calc_prob(val_) for prior, val_ in zip(self.values(), val, strict=True)], 
                       axis=0)
         return prob
 
@@ -200,7 +200,7 @@ class Prior(UserDict):
         ----------
         val : np.ndarray
         """
-        logprob = np.sum([prior.calc_logprob(val_) for prior, val_ in zip(self.values(), val)], 
+        logprob = np.sum([prior.calc_logprob(val_) for prior, val_ in zip(self.values(), val, strict=True)], 
                       axis=0)
         return logprob
 

@@ -4,14 +4,14 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tjsampler"
-version = "0.2.0"
+version = "0.3.0"
 authors = [
     {name = "DrizzleatDusk", email = "xgxx1008@outlook.com"},
 ]
 description = "Sampler for taiji data challenge 2"
 readme = "README.md"
 license = "GPL-3.0-or-later"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 dependencies = [
     "numpy>=1.26",
     "scipy>=1.13",

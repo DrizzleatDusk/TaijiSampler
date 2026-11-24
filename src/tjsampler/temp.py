@@ -10,28 +10,19 @@ class Temperature:
     comm : Communicator
         Sampler communicator.
     """
-    def __init__(self, ntemp=1, betas=None, comm=None):
+    def __init__(self, comm, nwalker, ntemp=1, betas=None):
         if betas is None:
             tmax = 3.5**(ntemp - 1)    #TODO: replace the placeholder.  
             betas = np.logspace(0, -np.log10(tmax), ntemp)     
         self.betas = betas
         self.ntemp = ntemp = len(betas)
-        if comm is not None:
-            self.set_comm(comm)
-
-    def set_comm(self, comm):
-        """Set communicator.
-        
-        Parameters
-        ----------
-        comm : Communicator
-        """
+     
         self.comm = comm
         self.nproc = comm.Get_size()
-        if self.nproc % self.ntemp != 0:
-            raise ValueError("Number of processes must be multiple of temperature.")
+        if nwalker * self.ntemp != self.nproc:
+            raise ValueError("Inconsistent number of processes for walker and temp setting.")
         self.iproc = comm.Get_rank()
-        self.nwalker = self.nproc // self.ntemp
+        self.nwalker = nwalker
 
         self._iwt = np.array([self.iproc//self.ntemp, self.iproc%self.ntemp], dtype=np.int16)
         if self.iproc == 0:
